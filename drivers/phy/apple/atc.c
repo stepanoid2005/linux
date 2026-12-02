@@ -9618,6 +9618,7 @@ static const struct atcphy_hw atcphy_hw_t8122 = {
 	.park_pipe_unlocked = true,
 	.park_dummy_phy = true,
 	.restore_after_pd_off = true,
+	.sleep_drops_common = true,
 };
 
 static const struct atcphy_hw atcphy_hw_t8132 = {

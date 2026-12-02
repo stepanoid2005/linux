@@ -1771,10 +1771,27 @@ static void t6030_t336_at_display_off(struct apple_sleep *s)
 		 on_bad, auto_bad);
 }
 
+static bool t6030_usb_aon_kept_port(unsigned int port)
+{
+	return port < 4 &&
+	       (READ_ONCE(sleep_usb_asleep) || (READ_ONCE(sleep_usb_aon_kept) & BIT(port)));
+}
+
+static bool t6030_usb_aon_kept_pa(u64 pa)
+{
+	u64 base = 0x364280000ULL + T6030_AON_ATC0_USB_AON;
+
+	if (pa < base || pa >= base + 4 * 8 || ((pa - base) & 7))
+		return false;
+	return t6030_usb_aon_kept_port((pa - base) / 8);
+}
+
 /*
  * Last of .pre_commit: lower any remaining active OFF-target domains (such as
  * AES, ISP_SYS, or SCODEC held out of genpd unused power-off by unbound DT
  * consumers) in child-before-parent order, then apply t336_lower_order.
+ * Leave any ATCn_USB_AON domain powered when USB wake or in-place hibernation
+ * requested retention for that port.
  */
 static void t6030_t336_at_commit(struct apple_sleep *s)
 {
@@ -1789,7 +1806,7 @@ static void t6030_t336_at_commit(struct apple_sleep *s)
 		void __iomem *r;
 		u32 v;
 
-		if (w->group || (w->mac & GENMASK(3, 0)))
+		if (w->group || (w->mac & GENMASK(3, 0)) || t6030_usb_aon_kept_pa(w->pa))
 			continue;
 		r = t336_reg(w->pa);
 		if (!r)
@@ -1807,7 +1824,7 @@ static void t6030_t336_at_commit(struct apple_sleep *s)
 		void __iomem *r = t336_reg(w->pa);
 		u32 v;
 
-		if (!r)
+		if (!r || t6030_usb_aon_kept_pa(w->pa))
 			continue;
 		t336_saved[i] = readl(r);
 		t336_lowered |= BIT(i);
@@ -2535,6 +2552,8 @@ static void t6030_atc_after_commit(struct apple_sleep *s)
 
 		t6030.atc_saved[i] = v;
 		if (i >= 3 || !FIELD_GET(PS_ACTUAL, v))
+			continue;
+		if (i % 3 == 1 && t6030_usb_aon_kept_port(i / 3))
 			continue;
 		t6030.atc_lowered |= BIT(i);
 		if (!t6030_ps_lower_off(reg))
